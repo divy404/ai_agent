@@ -153,3 +153,4 @@ while True:
         print("Assistant: " + fallback)
         continue
 
+#implementing Chroma db here
