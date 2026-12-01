@@ -1,6 +1,7 @@
 
 # standard library imports
 import os
+from random import choice
 from types import SimpleNamespace
 
 # third-party imports
@@ -9,6 +10,8 @@ from dotenv import load_dotenv
 
 # local imports
 from Utilities.utilities import log
+
+from memory import list_chats, load_chat, save_chat
 from tools import TOOLS, run_tool
 
 load_dotenv()  # By default, it looks for a .env file in the current directory.
@@ -88,11 +91,20 @@ def build_tool_calls_payload(tool_calls):
         }
         payload.append(tool_call_dict)
     return payload
+#print the saved chats a numbered list 
+def show_chats(chats):
+    chat_number = 1
+    for chat in chats:
+        title = chat["title"]
+        count = chat["count"]
+        updated = chat["updated"]
 
-    
+        print(f"{chat_number}. {title} ({count} messages) - Last updated: {updated}") 
+        chat_number += 1
+
 MAX_STEPS = 5  # Maximum steps for the agent to avoid infinite tool-calling loops.
 
-messages.append({
+SYSTEM_MESSAGE = {
     "role": "system",
     "content": "You are a helpful, humble assistant for Zorvex Technologies employees. "
         "Answer general questions (programming, science, advice) from your own knowledge. "
@@ -103,7 +115,26 @@ messages.append({
         "After the answer, cite the source like (leave_policy.txt #3). "
         "If the returned text does not contain the answer, say exactly: I could not find this in the knowledge base. "
         "Keep answers under 100 words."
-})
+}
+
+messages = [SYSTEM_MESSAGE]
+chat_file_path = None  # Initialize chat_file_path to None
+
+#before starting the chat, we can offer user to resume the last message 
+existing_chats = list_chats()
+if existing_chats:
+    last_chat = existing_chats[0]
+    answer = input(f"Do you want to resume the last chat: {last_chat['title']} ({last_chat['count']} messages)? (y/n): ").strip().lower()
+
+    if answer == "y":
+        data = load_chat(last_chat["path"])
+        if data is not None:
+            messages = [SYSTEM_MESSAGE] + data["messages"]
+            chat_file_path = last_chat["path"]
+            print(f"Resumed: {last_chat['title']} ({len(data['messages'])} messages)")
+
+
+
 
 while True:
     user_input = input("\nUser: ")
@@ -112,10 +143,54 @@ while True:
         print("Exiting the assistant. Byeee!")
         break
 
+    #Now user can also give commands like /new, /chats, /resume
+    command = user_input.strip().lower()
+
+    if command == "/new":
+        messages = [SYSTEM_MESSAGE]
+        chat_file_path = None
+        print("Started a new chat. The old one is still saved.")
+        continue
+
+    if command == "/chats":
+        chats = list_chats()
+        if chats:
+            show_chats(chats)
+        else:
+            print("No previous chats found.")
+        continue
+
+    if command == "/resume":
+        chats = list_chats()
+        if not chats:
+            print("No chats to resume.")
+            continue
+        show_chats(chats)
+        choice = input("Enter the number of the chat to resume(Press enter to cancel): ")
+        choice = choice.strip()
+
+        if not choice:
+            continue
+
+        if not choice.isdigit() or not (1 <= int(choice) <= len(chats)):
+            print("Invalid choice. Cancelling resume.")
+            continue
+
+        picked_chat = chats[int(choice) - 1]
+        data = load_chat(picked_chat["path"])
+        if data is None:
+            print("Failed to load the selected chat.")
+            continue
+        messages = [SYSTEM_MESSAGE] + data["messages"]
+        chat_file_path = picked_chat["path"]
+        print(f"Resumed: {picked_chat['title']} ({len(data['messages'])} messages)")
+        continue
+
     messages.append({
         "role": "user",
         "content": user_input
     })
+
 
     # Chained tool calling
     for step in range(MAX_STEPS):
@@ -151,6 +226,12 @@ while True:
         })
 
         print("Assistant: " + fallback)
+        chat_file_path = save_chat(chat_file_path, messages[1:])
         continue
 
-#implementing Chroma db here .
+    messages.append({
+        "role": "assistant",
+        "content": full_response
+    })
+    chat_file_path = save_chat(chat_file_path, messages[1:])
+
